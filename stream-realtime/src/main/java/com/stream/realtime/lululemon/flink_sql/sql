@@ -1,0 +1,495 @@
+
+-- 删除旧 Catalog（若需）
+DROP CATALOG IF EXISTS postgres_catalog;
+
+-- 用 postgres 用户创建 Catalog
+CREATE CATALOG postgres_catalog PROPERTIES (
+    "type" = "jdbc",
+    "user" = "root",  -- 超级用户
+    "password" = "Hjx11266733./",  -- 填写 postgres 用户的密码
+    "jdbc_url" = "jdbc:postgresql://172.19.2.151:5432/spider_db",
+    "driver_url" = "file:///opt/doris/apache-doris-2.1.6-bin-x64/be/lib/postgresql-42.6.0.jar",
+    "driver_class" = "org.postgresql.Driver"
+);
+
+
+
+
+2025-10-30日报 侯佳星
+1.Doris sql(相似度在进行中)
+2.git上传成功
+
+
+
+-- 刷新并查询
+
+
+
+
+
+# select *  from (
+# select order_date,window_start,win_end,gmv,top5_product_ids from (
+# select order_date,window_start,
+#        str_to_date(window_end,"yyyy-MM-dd HH:mm:ss") as win_end
+#        ,gmv
+#      ,top5_product_ids,
+#       dense_rank() over (partition by order_analysis_detail.order_date order by window_end desc ) as rn
+#  from order_analysis_detail )as aa where aa.rn = 1)as bb
+#     LATERAL VIEW explode_split(bb.top5_product_ids, ',') as ex_split;
+
+
+-- SELECT *
+-- FROM (
+--          SELECT order_date, window_start, win_end, gmv, top5_product_ids
+--          FROM (
+--                   SELECT order_date,
+--                          window_start,
+--                          str_to_date(window_end,'yyyy-MM-dd HH:mm:ss') AS win_end,
+--                          gmv,
+--                          top5_product_ids,
+--                          dense_rank() OVER (
+--                              PARTITION BY order_analysis_detail.order_date
+--                              ORDER BY window_end DESC
+--                              ) AS rn
+--                   FROM order_analysis_detail
+--               ) AS aa
+--          WHERE aa.rn = 1
+--      ) AS bb ;
+-- order_date  window_start  window_end  gmv top5_product_ids
+
+
+
+SELECT product_id,product_desc FROM postgres_catalog.public.spider_lululemon_jd_product_dtl LIMIT 5;
+
+
+SELECT *,if(product_id) from (
+SELECT  *,( gmv-(LAG(gmv,1,0) OVER (ORDER BY win_end)) ) / LAG(gmv,1,0) OVER (ORDER BY win_end)*100 from (
+WITH  order_analysis_detail_product_dtl as(
+SELECT
+       cc.order_date,
+       cc.window_start,
+       cc.win_end,
+       cc.gmv,
+        cc.product_id,
+       product_dtl.product_desc
+from (
+SELECT
+    bb.order_date,
+    bb.window_start,
+    bb.win_end,
+    bb.gmv,
+    product_id
+FROM (
+    SELECT order_date, window_start, win_end, gmv, top5_product_ids
+    FROM (
+        SELECT order_date,
+               window_start,
+               str_to_date(window_end,'yyyy-MM-dd HH:mm:ss') AS win_end,
+               gmv,
+               top5_product_ids,
+               dense_rank() OVER (
+                   PARTITION BY order_analysis_detail.order_date
+                   ORDER BY window_end DESC
+               ) AS rn
+        FROM order_analysis_detail
+    ) AS aa
+    WHERE aa.rn = 1
+) AS bb
+LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS product_id
+)as cc LEFT JOIN postgres_catalog.public.spider_lululemon_jd_product_dtl as product_dtl on cc.product_id=product_dtl.product_id)
+SELECT
+    order_date,
+    window_start,
+    win_end,
+    gmv,
+    GROUP_CONCAT(product_desc, ',') as combined_products,
+    GROUP_CONCAT(product_id, ',') as product_id
+FROM order_analysis_detail_product_dtl
+GROUP BY order_date, window_start, win_end, gmv)as huan )as ww;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+WITH  order_analysis_detail_product_dtl as(
+SELECT
+       cc.order_date,
+       cc.window_start,
+       cc.win_end,
+       cc.gmv,
+       cc.product_id,
+       product_dtl.product_desc
+from (
+SELECT
+    bb.order_date,
+    bb.window_start,
+    bb.win_end,
+    bb.gmv,
+    product_id
+FROM (
+    SELECT order_date, window_start, win_end, gmv, top5_product_ids
+    FROM (
+        SELECT order_date,
+               window_start,
+               str_to_date(window_end,'yyyy-MM-dd HH:mm:ss') AS win_end,
+               gmv,
+               top5_product_ids,
+               dense_rank() OVER (
+                   PARTITION BY order_analysis_detail.order_date
+                   ORDER BY window_end DESC
+               ) AS rn
+        FROM order_analysis_detail
+    ) AS aa
+    WHERE aa.rn = 1
+) AS bb
+LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS product_id
+)as cc LEFT JOIN postgres_catalog.public.spider_lululemon_jd_product_dtl as product_dtl on cc.product_id=product_dtl.product_id)
+SELECT * from order_analysis_detail_product_dtl;
+
+
+
+
+
+
+
+
+
+SELECT
+    order_date,
+    window_start,
+    win_end,
+    gmv,
+    combined_products,
+    product_id,
+    (gmv - (LAG(gmv,1,0) OVER (ORDER BY win_end))) / LAG(gmv,1,0) OVER (ORDER BY win_end) * 100 as gmv_change_rate,
+    -- 拆分为五个独立的字段
+    split_part(product_id, ',', 1) as product_id_1,
+    split_part(product_id, ',', 2) as product_id_2,
+    split_part(product_id, ',', 3) as product_id_3,
+    split_part(product_id, ',', 4) as product_id_4,
+    split_part(product_id, ',', 5) as product_id_5
+FROM (
+    WITH order_analysis_detail_product_dtl AS (
+        SELECT
+            cc.order_date,
+            cc.window_start,
+            cc.win_end,
+            cc.gmv,
+            cc.product_id,
+            product_dtl.product_desc
+        FROM (
+            SELECT
+                bb.order_date,
+                bb.window_start,
+                bb.win_end,
+                bb.gmv,
+                product_id
+            FROM (
+                SELECT order_date, window_start, win_end, gmv, top5_product_ids
+                FROM (
+                    SELECT order_date,
+                           window_start,
+                           str_to_date(window_end,'yyyy-MM-dd HH:mm:ss') AS win_end,
+                           gmv,
+                           top5_product_ids,
+                           dense_rank() OVER (
+                               PARTITION BY order_analysis_detail.order_date
+                               ORDER BY window_end DESC
+                           ) AS rn
+                    FROM order_analysis_detail
+                ) AS aa
+                WHERE aa.rn = 1
+            ) AS bb
+            LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS product_id
+        ) AS cc
+        LEFT JOIN postgres_catalog.public.spider_lululemon_jd_product_dtl AS product_dtl
+            ON cc.product_id = product_dtl.product_id
+    )
+    SELECT
+        order_date,
+        window_start,
+        win_end,
+        gmv,
+        GROUP_CONCAT(product_desc, ',') as combined_products,
+        GROUP_CONCAT(product_id, ',') as product_id
+    FROM order_analysis_detail_product_dtl
+    GROUP BY order_date, window_start, win_end, gmv
+) AS huan;
+
+
+
+
+
+
+
+SELECT
+    b.ds,
+    b.window_start,
+    b.window_end,
+    b.win_gmv,
+    b.top5_product_ids,
+    a.top5_product_ids AS last_day_product_ids,
+    b.top5_product_descs,
+    -- 环比增长率
+    CASE
+        WHEN a.win_gmv IS NULL OR a.win_gmv = 0 THEN NULL
+        ELSE concat(round(((b.win_gmv - a.win_gmv) / a.win_gmv) * 100, 2), '%')
+        END AS Mon_Rate,
+    -- 商品重复率（修正版）
+    CASE
+        WHEN inter.intersect_cnt IS NULL THEN NULL
+        ELSE concat(round((inter.intersect_cnt / 5.0) * 100, 2), '%')
+        END AS repeat_rate
+FROM
+    (
+        -- ===== 当天数据 =====
+        SELECT
+            t1.ds,
+            t1.window_start,
+            t1.window_end,
+            t1.win_gmv,
+            group_concat(t2.product_desc, ',') AS top5_product_descs,
+            group_concat(t1.exploded_product_id, ',') AS top5_product_ids
+        FROM (
+                 SELECT
+                     ds,
+                     window_start,
+                     window_end,
+                     win_gmv,
+                     exploded_product_id
+                 FROM (
+                          SELECT
+                              ds,
+                              window_start,
+                              window_end,
+                              win_gmv,
+                              top5_product_ids,
+                              ROW_NUMBER() OVER (PARTITION BY ds ORDER BY window_end DESC) AS rn
+                          FROM report_lululemon_window_gmv_topN
+                      ) t
+                     LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS exploded_product_id
+                 WHERE rn = 1 AND exploded_product_id != '数据缺失'
+             ) t1
+                 LEFT JOIN biggta_realtime_report_v3.spider_lululemon_jd_product_dtl t2
+                           ON t1.exploded_product_id = t2.product_id
+        GROUP BY t1.ds, t1.window_start, t1.window_end, t1.win_gmv
+    ) b
+        LEFT JOIN
+    (
+        -- ===== 前一天数据 =====
+        SELECT
+            t1.ds,
+            t1.window_start,
+            t1.window_end,
+            t1.win_gmv,
+            group_concat(t1.exploded_product_id, ',') AS top5_product_ids
+        FROM (
+                 SELECT
+                     ds,
+                     window_start,
+                     window_end,
+                     win_gmv,
+                     exploded_product_id
+                 FROM (
+                          SELECT
+                              ds,
+                              window_start,
+                              window_end,
+                              win_gmv,
+                              top5_product_ids,
+                              ROW_NUMBER() OVER (PARTITION BY ds ORDER BY window_end DESC) AS rn
+                          FROM report_lululemon_window_gmv_topN
+                      ) t
+                     LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS exploded_product_id
+                 WHERE rn = 1 AND exploded_product_id != '数据缺失'
+             ) t1
+        GROUP BY t1.ds, t1.window_start, t1.window_end, t1.win_gmv
+    ) a
+    ON datediff(b.ds, a.ds) = 1
+        LEFT JOIN
+    (
+        -- ===== 修正版交集计算 =====
+        SELECT
+            b.ds AS ds,
+            COUNT(DISTINCT b.product_id) AS intersect_cnt
+        FROM (
+                 SELECT
+                     ds,
+                     exploded_product_id AS product_id
+                 FROM (
+                          SELECT
+                              ds,
+                              top5_product_ids,
+                              ROW_NUMBER() OVER (PARTITION BY ds ORDER BY window_end DESC) AS rn
+                          FROM report_lululemon_window_gmv_topN
+                      ) t
+                     LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS exploded_product_id
+                 WHERE rn = 1
+             ) b
+                 JOIN (
+            SELECT
+                ds,
+                exploded_product_id AS product_id
+            FROM (
+                     SELECT
+                         ds,
+                         top5_product_ids,
+                         ROW_NUMBER() OVER (PARTITION BY ds ORDER BY window_end DESC) AS rn
+                     FROM report_lululemon_window_gmv_topN
+                 ) t
+                LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS exploded_product_id
+            WHERE rn = 1
+        ) a
+                      ON b.product_id = a.product_id
+                          AND datediff(b.ds, a.ds) = 1
+        GROUP BY b.ds
+    ) inter
+    ON inter.ds = b.ds
+ORDER BY b.ds;
+
+
+
+
+SELECT
+    b.ds,
+    b.window_start,
+    b.window_end,
+    b.win_gmv,
+    b.top5_product_ids,
+    a.top5_product_ids AS last_day_product_ids,
+    b.top5_product_descs,
+    a.top5_product_descs AS last_day_product_descs,  -- ✅ 新增：昨天Top5商品名称
+    -- 环比增长率
+    CASE
+        WHEN a.win_gmv IS NULL OR a.win_gmv = 0 THEN NULL
+        ELSE concat(round(((b.win_gmv - a.win_gmv) / a.win_gmv) * 100, 2), '%')
+        END AS Mon_Rate,
+    -- 商品重复率
+    CASE
+        WHEN inter.intersect_cnt IS NULL THEN NULL
+        ELSE concat(round((inter.intersect_cnt / 5.0) * 100, 2), '%')
+        END AS repeat_rate
+FROM
+    (
+        -- ===== 当天数据 =====
+        SELECT
+            t1.ds,
+            t1.window_start,
+            t1.window_end,
+            t1.win_gmv,
+            group_concat(t2.product_desc, ',') AS top5_product_descs,
+            group_concat(t1.exploded_product_id, ',') AS top5_product_ids
+        FROM (
+                 SELECT
+                     ds,
+                     window_start,
+                     window_end,
+                     win_gmv,
+                     exploded_product_id
+                 FROM (
+                          SELECT
+                              ds,
+                              window_start,
+                              window_end,
+                              win_gmv,
+                              top5_product_ids,
+                              ROW_NUMBER() OVER (PARTITION BY ds ORDER BY window_end DESC) AS rn
+                          FROM report_lululemon_window_gmv_topN
+                      ) t
+                     LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS exploded_product_id
+                 WHERE rn = 1 AND exploded_product_id != '数据缺失'
+             ) t1
+                 LEFT JOIN biggta_realtime_report_v3.spider_lululemon_jd_product_dtl t2
+                           ON t1.exploded_product_id = t2.product_id
+        GROUP BY t1.ds, t1.window_start, t1.window_end, t1.win_gmv
+    ) b
+        LEFT JOIN
+    (
+        -- ===== 前一天数据（含名称） =====
+        SELECT
+            t1.ds,
+            t1.window_start,
+            t1.window_end,
+            t1.win_gmv,
+            group_concat(t2.product_desc, ',') AS top5_product_descs,     -- ✅ 新增商品名称
+            group_concat(t1.exploded_product_id, ',') AS top5_product_ids
+        FROM (
+                 SELECT
+                     ds,
+                     window_start,
+                     window_end,
+                     win_gmv,
+                     exploded_product_id
+                 FROM (
+                          SELECT
+                              ds,
+                              window_start,
+                              window_end,
+                              win_gmv,
+                              top5_product_ids,
+                              ROW_NUMBER() OVER (PARTITION BY ds ORDER BY window_end DESC) AS rn
+                          FROM report_lululemon_window_gmv_topN
+                      ) t
+                     LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS exploded_product_id
+                 WHERE rn = 1 AND exploded_product_id != '数据缺失'
+             ) t1
+                 LEFT JOIN biggta_realtime_report_v3.spider_lululemon_jd_product_dtl t2
+                           ON t1.exploded_product_id = t2.product_id
+        GROUP BY t1.ds, t1.window_start, t1.window_end, t1.win_gmv
+    ) a
+    ON datediff(b.ds, a.ds) = 1
+        LEFT JOIN
+    (
+        -- ===== 修正版交集计算 =====
+        SELECT
+            b.ds AS ds,
+            COUNT(DISTINCT b.product_id) AS intersect_cnt
+        FROM (
+                 SELECT
+                     ds,
+                     exploded_product_id AS product_id
+                 FROM (
+                          SELECT
+                              ds,
+                              top5_product_ids,
+                              ROW_NUMBER() OVER (PARTITION BY ds ORDER BY window_end DESC) AS rn
+                          FROM report_lululemon_window_gmv_topN
+                      ) t
+                     LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS exploded_product_id
+                 WHERE rn = 1
+             ) b
+                 JOIN (
+            SELECT
+                ds,
+                exploded_product_id AS product_id
+            FROM (
+                     SELECT
+                         ds,
+                         top5_product_ids,
+                         ROW_NUMBER() OVER (PARTITION BY ds ORDER BY window_end DESC) AS rn
+                     FROM report_lululemon_window_gmv_topN
+                 ) t
+                LATERAL VIEW explode_split(top5_product_ids, ',') tmp AS exploded_product_id
+            WHERE rn = 1
+        ) a
+                      ON b.product_id = a.product_id
+                          AND datediff(b.ds, a.ds) = 1
+        GROUP BY b.ds
+    ) inter
+    ON inter.ds = b.ds
+ORDER BY b.ds;
+
+
